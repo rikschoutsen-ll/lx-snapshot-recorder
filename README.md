@@ -17,6 +17,10 @@ Een desktop-app voor **macOS en Windows** die een **snapshot** maakt van een sAC
 - Live universes "ademen" zacht in groen (oranje bij meerdere zenders).
 - Ingebouwde **testzender** om de app zonder lichttafel te proberen.
 
+## Handleiding
+
+De volledige handleiding staat in de **[wiki](https://github.com/rikschoutsen-ll/lx-snapshot-recorder/wiki)** (bron: map [`wiki/`](wiki/)).
+
 ## Het bestand
 
 Uitleg van het bestandsformaat: **[docs/bestandsformaat.md](docs/bestandsformaat.md)**.

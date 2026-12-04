@@ -1,0 +1,49 @@
+name: Wiki
+
+# Zet de pagina's uit wiki/ in de GitHub-wiki van deze repository.
+# Let op: GitHub maakt de wiki-repository pas aan nadat er één keer een
+# pagina via de website is opgeslagen ("Create the first page").
+
+on:
+  push:
+    branches: [main]
+    paths: ['wiki/**', '.github/workflows/wiki.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wiki
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wiki bijwerken
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          url="https://x-access-token:${TOKEN}@github.com/${REPO}.wiki.git"
+          if ! git clone --depth 1 "$url" wiki-repo; then
+            echo "::error::De wiki bestaat nog niet. Open https://github.com/${REPO}/wiki, klik 'Create the first page' en sla op. Draai deze workflow daarna opnieuw."
+            exit 1
+          fi
+          # Wiki volledig vervangen door de inhoud van wiki/
+          find wiki-repo -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -r wiki/. wiki-repo/
+          cd wiki-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Wiki is al up-to-date."
+            exit 0
+          fi
+          git commit -m "Wiki bijgewerkt vanuit ${SHA::7}"
+          git push
