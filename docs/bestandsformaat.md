@@ -121,6 +121,34 @@ print("Universe 1, kanaal 10 =", u[1][10 - 1])   # let op: kanaal 10 is index 9
 
 De app bewaart standaard als `<project>/<snapshot-naam>.lxsnap.json`. De extensie `.json` blijft, zodat elk programma het als JSON herkent.
 
+## Het projectbestand (`.lxr`)
+
+Via **Bestand → Project opslaan** maakt de app een `.lxr`-bestand: het hele project in één bestand, handig om bij je show op Google Drive te bewaren. Het is ook gewone JSON:
+
+```json
+{
+  "format": "lx-recorder-project",
+  "formatVersion": "1.0",
+  "savedAt": "2026-12-04T12:56:10.512Z",
+  "project": {
+    "id": "6f1c2b9e-…",
+    "name": "Demo show",
+    "createdAt": "2026-12-04T12:50:00.000Z",
+    "settings": {
+      "protocol": "sacn",
+      "interfaceName": "en0",
+      "interfaceAddress": "10.0.0.20",
+      "universes": [1, 2, 3, 101]
+    }
+  },
+  "snapshots": [ { "format": "lx-snapshot", … }, { "format": "lx-snapshot", … } ]
+}
+```
+
+- `snapshots` bevat **complete snapshots** precies zoals hierboven beschreven, oudste eerst. Een visualiser die `.lxsnap.json` leest, kan dus ook elk item uit deze lijst lezen.
+- `settings.interfaceName`/`interfaceAddress` is de laatst gekozen netwerkkaart. Op een andere computer kies je die gewoon opnieuw.
+- Bij openen worden snapshots herkend aan `snapshot.id`: wat er al is, wordt niet dubbel toegevoegd.
+
 ## Later: korte opnames
 
 Voor opnames komt `kind: "recording"` met een lijst `frames`, waarbij elk frame een tijd in milliseconden en dezelfde `universes`-structuur heeft. Bestaande `frame`-snapshots blijven ongewijzigd geldig.

@@ -3,7 +3,7 @@
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const state = { projects: [], current: null, listening: false, listeningId: null, testing: false, ifaces: [], maxUniverses: 128 };
+const state = { snapshots: [], selectedSnap: null, projects: [], current: null, listening: false, listeningId: null, testing: false, ifaces: [], maxUniverses: 128 };
 let pollTimer = null;
 
 function toast(text, isErr = false) {
@@ -44,6 +44,7 @@ async function selectProject(id) {
   $('empty').hidden = true;
   $('project').hidden = false;
   $('projectName').textContent = p.name;
+  renderFileStatus();
   [...$('projects').children].forEach((li, i) => li.classList.toggle('active', state.projects[i].id === id));
   $('protocol').value = p.settings.protocol;
   fillIfaces();
@@ -65,6 +66,74 @@ $('newProject').onsubmit = async (e) => {
   $('newProjectName').value = '';
   await loadProjects(p.id);
 };
+
+// ---------- .lxr-projectbestand ----------
+const baseName = (f) => String(f).split(/[\\/]/).pop();
+
+function renderFileStatus() {
+  const p = state.current;
+  const el = $('lxrStatus');
+  if (!p) return;
+  if (!p.lxrPath) {
+    el.textContent = 'Nog niet als .lxr opgeslagen';
+    el.className = 'filestatus dirty';
+    el.title = 'Bestand → Project opslaan als…';
+  } else {
+    const dirty = p.modifiedAt && p.lxrSavedAt && p.modifiedAt > p.lxrSavedAt;
+    el.textContent = dirty ? `${baseName(p.lxrPath)} · niet opgeslagen wijzigingen` : `${baseName(p.lxrPath)} · opgeslagen`;
+    el.className = `filestatus ${dirty ? 'dirty' : 'saved'}`;
+    el.title = p.lxrPath;
+  }
+}
+
+async function refreshCurrent() {
+  if (!state.current) return;
+  state.projects = await lx.listProjects();
+  state.current = state.projects.find((x) => x.id === state.current.id) || state.current;
+  renderFileStatus();
+}
+
+async function saveProjectFile(asNew) {
+  if (!state.current) { toast('Kies eerst een project.', true); return; }
+  const p = await guard(() => (asNew ? lx.saveLxrAs(state.current.id) : lx.saveLxr(state.current.id)));
+  if (!p) return;
+  await refreshCurrent();
+  toast(`Project opgeslagen als ${baseName(p.lxrPath)}`);
+}
+
+async function openProjectFile() {
+  await guard(() => lx.openLxr());
+}
+
+lx.onProjectOpened(async ({ id, added, existed, file }) => {
+  await loadProjects(id);
+  toast(existed
+    ? `${baseName(file)} geopend: ${added} nieuwe snapshot${added === 1 ? '' : 's'} toegevoegd.`
+    : `${baseName(file)} geopend.`);
+});
+
+$('saveLxr').onclick = () => saveProjectFile(false);
+$('lxrStatus').onclick = (e) => {
+  e.preventDefault();
+  if (state.current?.lxrPath) guard(() => lx.revealLxr(state.current.id));
+  else saveProjectFile(true);
+};
+
+lx.onMenu((action) => {
+  switch (action) {
+    case 'new': $('newProjectName').focus(); break;
+    case 'open': openProjectFile(); break;
+    case 'save': saveProjectFile(false); break;
+    case 'saveAs': saveProjectFile(true); break;
+    case 'exportSnapshot': exportSelected(); break;
+    case 'exportAll': exportAll(); break;
+    case 'importSnapshot': if (state.current) $('import').click(); break;
+    case 'openFolder': if (state.current) $('openFolder').click(); break;
+    case 'toggleListen': if (state.current) $('listen').click(); break;
+    case 'capture': capture(); break;
+    default: break;
+  }
+});
 
 $('openFolder').onclick = () => guard(() => lx.openProjectFolder(state.current.id));
 
@@ -115,6 +184,7 @@ async function saveSettings() {
   const idx = state.projects.findIndex((x) => x.id === p.id);
   state.projects[idx] = p;
   state.current = p;
+  renderFileStatus();
   updateUniverseHint(p.settings.universes.length);
   msg($('settingsMsg'), 'Opgeslagen', 'ok');
   setTimeout(() => { if ($('settingsMsg').textContent === 'Opgeslagen') msg($('settingsMsg'), ''); }, 1500);
@@ -191,7 +261,8 @@ function renderGrid(list) {
   list.forEach((u, i) => {
     const d = g.children[i];
     d.textContent = u.universe;
-    d.className = u.active ? (u.sourceCount > 1 ? 'multi' : 'on') : '';
+    const cls = u.active ? (u.sourceCount > 1 ? 'multi' : 'on') : '';
+    if (d.className !== cls) d.className = cls;
     d.title = u.active
       ? `Universe ${u.universe}\nZender: ${u.sourceName}\nAantal zenders: ${u.sourceCount}\nPakketten: ${u.packets}`
       : `Universe ${u.universe}: geen data`;
@@ -213,26 +284,54 @@ $('testSender').onchange = (e) => setTestSender(e.target.checked);
 
 // ---------- snapshots ----------
 async function capture() {
-  if ($('capture').disabled) return;
+  if (!state.current || $('capture').disabled) return;
   const name = $('snapName').value.trim() || `Snapshot ${new Date().toLocaleTimeString('nl-NL')}`;
   const r = await guard(() => lx.capture(state.current.id, { name, note: $('snapNote').value.trim() }), $('captureMsg'));
   if (!r) return;
   msg($('captureMsg'), `Opgeslagen: ${r.universeCount} universes${r.missing ? `, ${r.missing} zonder data` : ''}.`, 'ok');
   $('snapName').value = '';
   $('snapNote').value = '';
+  await refreshCurrent();
   await loadSnapshots();
 }
 $('capture').onclick = capture;
 $('snapName').onkeydown = (e) => { if (e.key === 'Enter') capture(); };
 $('snapNote').onkeydown = (e) => { if (e.key === 'Enter') capture(); };
 
+$('exportAll').onclick = () => exportAll();
 $('import').onclick = async () => {
   const f = await guard(() => lx.importSnapshot(state.current.id));
-  if (f) { toast('Snapshot geïmporteerd.'); await loadSnapshots(); }
+  if (f) { toast('Snapshot geïmporteerd.'); await refreshCurrent(); await loadSnapshots(); }
 };
+
+async function exportSnapshotFile(file) {
+  const out = await guard(() => lx.exportSnapshot(file));
+  if (out) toast(`Geëxporteerd naar ${out}`);
+}
+
+/** Bestand → Snapshot exporteren: de geselecteerde snapshot, of anders de nieuwste. */
+function exportSelected() {
+  if (!state.current) { toast('Kies eerst een project.', true); return; }
+  const s = state.snapshots.find((x) => x.file === state.selectedSnap) || state.snapshots[0];
+  if (!s) { toast('Dit project heeft nog geen snapshots.', true); return; }
+  exportSnapshotFile(s.file);
+}
+
+async function exportAll() {
+  if (!state.current) { toast('Kies eerst een project.', true); return; }
+  const r = await guard(() => lx.exportAllSnapshots(state.current.id));
+  if (r) toast(`${r.count} snapshots geëxporteerd naar ${r.dir}`);
+}
+
+function selectSnap(file) {
+  state.selectedSnap = file;
+  for (const tr of $('snapshots').querySelectorAll('tbody tr')) tr.classList.toggle('sel', tr.dataset.file === file);
+}
 
 async function loadSnapshots() {
   const list = await guard(() => lx.snapshots(state.current.id)) || [];
+  state.snapshots = list;
+  if (!list.some((x) => x.file === state.selectedSnap)) state.selectedSnap = list[0]?.file || null;
   const tb = $('snapshots').querySelector('tbody');
   if (!list.length) { tb.innerHTML = '<tr class="none"><td colspan="5">Nog geen snapshots in dit project.</td></tr>'; return; }
   tb.innerHTML = '';
@@ -242,11 +341,12 @@ async function loadSnapshots() {
     tr.innerHTML = `<td>${esc(s.name)}${s.note ? `<div class="note">${esc(s.note)}</div>` : ''}</td>
       <td>${esc(when)}</td><td>${s.protocol === 'sacn' ? 'sACN' : 'Art-Net'}</td><td>${s.universeCount}</td>
       <td class="btns"><button class="small" data-a="export">Exporteren…</button><button class="small ghost" data-a="reveal">Toon in map</button></td>`;
-    tr.querySelector('[data-a=export]').onclick = async () => {
-      const out = await guard(() => lx.exportSnapshot(s.file));
-      if (out) toast(`Geëxporteerd naar ${out}`);
-    };
-    tr.querySelector('[data-a=reveal]').onclick = () => guard(() => lx.revealSnapshot(s.file));
+    tr.dataset.file = s.file;
+    tr.classList.toggle('sel', s.file === state.selectedSnap);
+    tr.onclick = () => selectSnap(s.file);
+    tr.ondblclick = () => exportSnapshotFile(s.file);
+    tr.querySelector('[data-a=export]').onclick = (e) => { e.stopPropagation(); selectSnap(s.file); exportSnapshotFile(s.file); };
+    tr.querySelector('[data-a=reveal]').onclick = (e) => e.stopPropagation() || guard(() => lx.revealSnapshot(s.file));
     tb.appendChild(tr);
   }
 }

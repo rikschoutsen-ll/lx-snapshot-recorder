@@ -20,13 +20,19 @@
 
   <main id="main">
     <section id="empty" class="empty">
-      <p>Maak links een project aan of kies er een.</p>
+      <p>Maak links een project aan, kies er een, of open een <b>.lxr</b>-bestand via <b>Bestand → Project openen…</b></p>
     </section>
 
     <section id="project" hidden>
       <header class="projhead">
-        <h2 id="projectName"></h2>
-        <button id="openFolder" class="ghost">Open projectmap</button>
+        <div>
+          <h2 id="projectName"></h2>
+          <a id="lxrStatus" class="filestatus" href="#"></a>
+        </div>
+        <div class="headbtns">
+          <button id="saveLxr" title="Project opslaan als .lxr (Ctrl/Cmd+S)">Opslaan</button>
+          <button id="openFolder" class="ghost">Open projectmap</button>
+        </div>
       </header>
 
       <div class="card settings">
@@ -72,7 +78,7 @@
       </div>
 
       <div class="card">
-        <h3>Snapshots in dit project <button id="import" class="ghost small">Importeren…</button></h3>
+        <h3>Snapshots in dit project <button id="exportAll" class="ghost small">Alles exporteren…</button><button id="import" class="ghost small">Importeren…</button></h3>
         <table id="snapshots">
           <thead><tr><th>Naam</th><th>Moment</th><th>Protocol</th><th>Universes</th><th></th></tr></thead>
           <tbody></tbody>

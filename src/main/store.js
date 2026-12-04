@@ -12,6 +12,9 @@ const crypto = require('node:crypto');
 
 const PROJECT_FILE = 'project.json';
 const SNAP_EXT = '.lxsnap.json';
+const LXR_EXT = '.lxr';
+const LXR_FORMAT = 'lx-recorder-project';
+const LXR_VERSION = '1.0';
 
 function safeName(s) {
   return String(s).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Naamloos';
@@ -90,6 +93,7 @@ class Store {
     const p = this.getProject(id);
     const { folder, ...data } = p;
     data.settings = { ...data.settings, ...settings };
+    data.modifiedAt = new Date().toISOString();
     fs.writeFileSync(path.join(this._dir(p), PROJECT_FILE), JSON.stringify(data, null, 2));
     return { ...data, folder };
   }
@@ -103,7 +107,77 @@ class Store {
     let file = path.join(dir, base + SNAP_EXT);
     for (let n = 2; fs.existsSync(file); n++) file = path.join(dir, `${base} (${n})${SNAP_EXT}`);
     fs.writeFileSync(file, serialize(snap));
+    this._touch(id);
     return file;
+  }
+
+  /** Bijhouden wat er lokaal is gewijzigd en waar het .lxr-bestand staat (alleen lokaal). */
+  _writeMeta(id, patch) {
+    const p = this.getProject(id);
+    const { folder, ...data } = p;
+    Object.assign(data, patch);
+    fs.writeFileSync(path.join(this._dir(p), PROJECT_FILE), JSON.stringify(data, null, 2));
+    return { ...data, folder };
+  }
+
+  _touch(id) { return this._writeMeta(id, { modifiedAt: new Date().toISOString() }); }
+
+  _readSnapshots(id) {
+    return this.listSnapshots(id).map((s) => JSON.parse(fs.readFileSync(s.file, 'utf8')));
+  }
+
+  /** Alles van een project als één .lxr-object (instellingen + alle snapshots). */
+  exportProject(id) {
+    const p = this.getProject(id);
+    const snapshots = this._readSnapshots(id).sort((a, b) => a.snapshot.capturedAt.localeCompare(b.snapshot.capturedAt));
+    return {
+      format: LXR_FORMAT,
+      formatVersion: LXR_VERSION,
+      savedAt: new Date().toISOString(),
+      project: { id: p.id, name: p.name, createdAt: p.createdAt, settings: p.settings },
+      snapshots,
+    };
+  }
+
+  /** Schrijft het project naar een .lxr-bestand en onthoudt dat pad voor "Opslaan". */
+  saveLxr(id, file) {
+    const obj = this.exportProject(id);
+    const tmp = `${file}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, serializeLxr(obj));
+    fs.renameSync(tmp, file); // in één keer vervangen: nooit een half bestand op Google Drive
+    return this._writeMeta(id, { lxrPath: file, lxrSavedAt: obj.savedAt, modifiedAt: obj.savedAt });
+  }
+
+  /**
+   * Leest een .lxr-bestand in. Bestaat het project (zelfde id) al, dan worden instellingen
+   * overgenomen en ontbrekende snapshots toegevoegd; bestaande snapshots blijven staan.
+   * @returns {{project:object, added:number, existed:boolean}}
+   */
+  openLxr(file) {
+    let obj;
+    try { obj = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { throw new Error(`Kan ${path.basename(file)} niet lezen: ${e.message}`); }
+    if (obj.format !== LXR_FORMAT) throw new Error(`${path.basename(file)} is geen LX Recorder-projectbestand.`);
+    if (!/^1\./.test(obj.formatVersion || '')) throw new Error(`Projectversie ${obj.formatVersion} wordt door deze app niet ondersteund. Werk de app bij.`);
+    const src = obj.project;
+    let p = this.listProjects().find((x) => x.id === src.id);
+    const existed = !!p;
+    if (!p) {
+      p = this.createProject(src.name);
+      // zelfde id als het bestand, zodat opnieuw openen samenvoegt in plaats van dupliceert
+      const { folder, ...data } = p;
+      Object.assign(data, { id: src.id, createdAt: src.createdAt || data.createdAt });
+      fs.writeFileSync(path.join(this.root, folder, PROJECT_FILE), JSON.stringify(data, null, 2));
+    }
+    this.saveSettings(src.id, src.settings || {});
+    const have = new Set(this._readSnapshots(src.id).map((s) => s.snapshot.id));
+    let added = 0;
+    for (const snap of obj.snapshots || []) {
+      if (snap.format !== 'lx-snapshot' || have.has(snap.snapshot.id)) continue;
+      this.saveSnapshot(src.id, snap);
+      added++;
+    }
+    const project = this._writeMeta(src.id, { name: src.name, lxrPath: file, lxrSavedAt: obj.savedAt, modifiedAt: obj.savedAt });
+    return { project, added, existed };
   }
 
   listSnapshots(id) {
@@ -132,6 +206,12 @@ class Store {
   projectDir(id) { return this._dir(this.getProject(id)); }
 }
 
+function serializeLxr(obj) {
+  const parts = obj.snapshots.map((sn) => serialize(sn).trimEnd().replace(/\n/g, '\n    '));
+  const head = JSON.stringify({ ...obj, snapshots: '__SNAPS__' }, null, 2);
+  return head.replace('"__SNAPS__"', parts.length ? `[\n    ${parts.join(',\n    ')}\n  ]` : '[]') + '\n';
+}
+
 /**
  * JSON met inspringing, maar elke dmx-reeks op één regel zodat het bestand
  * leesbaar blijft (anders 512 regels per universe).
@@ -143,4 +223,4 @@ function serialize(snap) {
   return JSON.stringify(copy, null, 2).replace(new RegExp(`"${marker}(\\d+)"`, 'g'), (_, i) => `[${dmxs[i].join(',')}]`) + '\n';
 }
 
-module.exports = { Store, parseUniverseList, formatUniverseList, serialize, safeName, SNAP_EXT };
+module.exports = { Store, parseUniverseList, formatUniverseList, serialize, serializeLxr, safeName, SNAP_EXT, LXR_EXT };

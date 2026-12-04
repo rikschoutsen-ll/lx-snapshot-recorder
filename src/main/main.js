@@ -1,17 +1,19 @@
 'use strict';
 const path = require('node:path');
 const fs = require('node:fs');
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron');
 const { listInterfaces } = require('../core/interfaces');
 const { Receiver, MAX_UNIVERSES } = require('../core/receiver');
 const { TestSender } = require('../core/testsender');
-const { Store, parseUniverseList, formatUniverseList, SNAP_EXT } = require('./store');
+const { Store, parseUniverseList, formatUniverseList, SNAP_EXT, LXR_EXT } = require('./store');
+const { buildMenu } = require('./menu');
 
 let win;
 let store;
 let receiver = null;
 let receiverProjectId = null;
 let sender = null;
+let pendingOpen = []; // .lxr-bestanden die geopend werden voordat het venster klaar was
 
 function createWindow() {
   win = new BrowserWindow({
@@ -28,7 +30,6 @@ function createWindow() {
       sandbox: true,
     },
   });
-  win.removeMenu?.();
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 }
 
@@ -41,6 +42,47 @@ async function stopReceiver() {
 async function stopSender() {
   if (sender) await sender.stop();
   sender = null;
+}
+
+function send(channel, ...args) { win?.webContents.send(channel, ...args); }
+
+async function saveLxrAs(id) {
+  const p = store.getProject(id);
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title: 'Project opslaan als',
+    defaultPath: p.lxrPath || path.join(app.getPath('documents'), `${p.name}${LXR_EXT}`),
+    filters: [{ name: 'LX Recorder-project', extensions: ['lxr'] }],
+  });
+  if (canceled || !filePath) return null;
+  const file = filePath.toLowerCase().endsWith(LXR_EXT) ? filePath : filePath + LXR_EXT;
+  return store.saveLxr(id, file);
+}
+
+async function saveLxr(id) {
+  const p = store.getProject(id);
+  if (!p.lxrPath || !fs.existsSync(path.dirname(p.lxrPath))) return saveLxrAs(id);
+  return store.saveLxr(id, p.lxrPath);
+}
+
+function openLxrFile(file) {
+  if (!win || !store) { pendingOpen.push(file); return null; }
+  try {
+    const r = store.openLxr(file);
+    app.addRecentDocument(file);
+    send('project:opened', { id: r.project.id, added: r.added, existed: r.existed, file });
+    return r;
+  } catch (err) {
+    send('rx:error', err.message);
+    return null;
+  }
+}
+
+async function openLxrDialog() {
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+    title: 'Project openen', properties: ['openFile'], filters: [{ name: 'LX Recorder-project', extensions: ['lxr'] }],
+  });
+  if (canceled || !filePaths[0]) return null;
+  return openLxrFile(filePaths[0]);
 }
 
 function findIface(name, address) {
@@ -102,6 +144,19 @@ const handlers = {
     fs.copyFileSync(file, out);
     return out;
   },
+  'snap:exportAll': async (_e, id) => {
+    const p = store.getProject(id);
+    const list = store.listSnapshots(id);
+    if (!list.length) throw new Error('Dit project heeft nog geen snapshots.');
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+      title: `Alle ${list.length} snapshots van "${p.name}" exporteren naar map`,
+      buttonLabel: 'Exporteer hierheen',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (canceled || !filePaths[0]) return null;
+    for (const s of list) fs.copyFileSync(s.file, path.join(filePaths[0], path.basename(s.file)));
+    return { dir: filePaths[0], count: list.length };
+  },
   'snap:reveal': (_e, file) => shell.showItemInFolder(file),
   'snap:import': async (_e, id) => {
     const { canceled, filePaths } = await dialog.showOpenDialog(win, {
@@ -124,6 +179,11 @@ const handlers = {
   },
   'test:stop': async () => { await stopSender(); return false; },
 
+  'lxr:save': async (_e, id) => { const p = await saveLxr(id); if (p) app.addRecentDocument(p.lxrPath); return p; },
+  'lxr:saveAs': async (_e, id) => { const p = await saveLxrAs(id); if (p) app.addRecentDocument(p.lxrPath); return p; },
+  'lxr:open': () => openLxrDialog(),
+  'lxr:reveal': (_e, id) => { const p = store.getProject(id); if (p.lxrPath) shell.showItemInFolder(p.lxrPath); },
+
   'util:formatUniverses': (_e, list) => formatUniverseList(list),
 };
 
@@ -137,9 +197,28 @@ for (const [ch, fn] of Object.entries(handlers)) {
   });
 }
 
+// .lxr openen door erop te dubbelklikken
+const argFiles = (argv) => argv.slice(1).filter((a) => a.toLowerCase().endsWith(LXR_EXT) && fs.existsSync(a));
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', (_e, argv) => {
+    if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
+    argFiles(argv).forEach(openLxrFile);
+  });
+}
+app.on('open-file', (e, file) => { e.preventDefault(); openLxrFile(file); }); // macOS
+pendingOpen.push(...argFiles(process.argv));
+
 app.whenReady().then(() => {
   store = new Store(path.join(app.getPath('documents'), 'LX Snapshots'));
+  Menu.setApplicationMenu(buildMenu({ send, appName: app.name }));
   createWindow();
+  win.webContents.once('did-finish-load', () => {
+    const files = pendingOpen;
+    pendingOpen = [];
+    setTimeout(() => files.forEach(openLxrFile), 300);
+  });
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 

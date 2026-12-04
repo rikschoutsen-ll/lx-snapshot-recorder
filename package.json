@@ -74,7 +74,15 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true
     },
-    "publish": null
+    "publish": null,
+    "fileAssociations": [
+      {
+        "ext": "lxr",
+        "name": "LX Recorder-project",
+        "description": "LX Snapshot Recorder-project",
+        "role": "Editor"
+      }
+    ]
   },
   "author": "Rik"
 }
