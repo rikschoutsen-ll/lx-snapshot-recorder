@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+  <title>LX Snapshot Recorder</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside id="sidebar">
+    <h1>LX Snapshot<span>Recorder</span></h1>
+    <h2>Projecten</h2>
+    <ul id="projects"></ul>
+    <form id="newProject">
+      <input id="newProjectName" placeholder="Nieuw project…" autocomplete="off">
+      <button type="submit" title="Project aanmaken">+</button>
+    </form>
+    <footer id="appInfo"></footer>
+  </aside>
+
+  <main id="main">
+    <section id="empty" class="empty">
+      <p>Maak links een project aan of kies er een.</p>
+    </section>
+
+    <section id="project" hidden>
+      <header class="projhead">
+        <h2 id="projectName"></h2>
+        <button id="openFolder" class="ghost">Open projectmap</button>
+      </header>
+
+      <div class="card settings">
+        <h3>Ontvangen</h3>
+        <div class="row">
+          <label>Protocol
+            <select id="protocol">
+              <option value="sacn">sACN (E1.31)</option>
+              <option value="artnet">Art-Net</option>
+            </select>
+          </label>
+          <label class="grow">Netwerkkaart
+            <span class="inline">
+              <select id="iface"></select>
+              <button id="refreshIfaces" class="ghost" title="Netwerkkaarten opnieuw zoeken">↻</button>
+            </span>
+          </label>
+          <label class="grow"><span>Universes <small id="universeHint"></small></span>
+            <input id="universes" placeholder="bijv. 1-64, 101-164" autocomplete="off">
+          </label>
+        </div>
+        <div class="row actions">
+          <button id="listen" class="primary">Start luisteren</button>
+          <label class="check"><input type="checkbox" id="testSender"> Testzender aan (stuurt een testpatroon op deze netwerkkaart)</label>
+          <span id="settingsMsg" class="msg"></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Live <small id="liveSummary"></small></h3>
+        <div id="grid" class="grid"></div>
+        <p class="legend"><i class="on"></i> data <i class="multi"></i> meerdere zenders <i class="off"></i> geen data</p>
+      </div>
+
+      <div class="card capture">
+        <h3>Snapshot maken</h3>
+        <div class="row">
+          <label class="grow">Naam <input id="snapName" placeholder="bijv. Opening – full stage" autocomplete="off"></label>
+          <label class="grow">Notitie <input id="snapNote" placeholder="optioneel" autocomplete="off"></label>
+          <button id="capture" class="primary big" disabled>● Snapshot</button>
+        </div>
+        <span id="captureMsg" class="msg"></span>
+      </div>
+
+      <div class="card">
+        <h3>Snapshots in dit project <button id="import" class="ghost small">Importeren…</button></h3>
+        <table id="snapshots">
+          <thead><tr><th>Naam</th><th>Moment</th><th>Protocol</th><th>Universes</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+  <div id="toast" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>
