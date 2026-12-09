@@ -152,3 +152,42 @@ test('voorbeeldbestanden voldoen aan het schema', () => {
     assertValid(JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')));
   }
 });
+
+test('netwerkscan: ziet ook universes buiten de selectie en het andere protocol', () => {
+  let t = 1_000_000;
+  const iface = { name: 'en1', address: '192.168.0.1', netmask: '255.255.255.0' };
+  const r = new Receiver({ protocol: 'sacn', iface, universes: Array.from({ length: 100 }, (_, i) => i + 1), clock: () => t });
+  for (let u = 1; u <= 50; u++) r.handlePacket(sacn.build({ universe: u, data: dmx({ 1: 1 }), cid: CID_A, sourceName: 'LL_Fullsize_Studio1' }), '192.168.0.21');
+  // moving lights via Art-Net op 100-122 (= "101-123" op de tafel), en sACN 200 alleen aangekondigd
+  for (let u = 100; u <= 122; u++) r.handlePacket(artnet.build({ universe: u, data: dmx({ 1: 128 }) }), '192.168.0.21');
+  r.handlePacket(artnet.build({ universe: 5, data: dmx({}) }), '10.0.0.9'); // ander subnet
+  r.handlePacket(sacn.buildDiscovery({ cid: CID_B, sourceName: 'Backup', universes: [1, 200] }), '192.168.0.22');
+
+  const scan = r.getNetworkScan();
+  const sacnData = scan.filter((x) => x.protocol === 'sacn' && x.hasData);
+  assert.equal(sacnData.length, 50);
+  assert.ok(sacnData.every((x) => x.selected));
+  const an = scan.filter((x) => x.protocol === 'artnet');
+  assert.equal(an.length, 24);
+  assert.ok(an.every((x) => !x.selected));
+  assert.equal(an.find((x) => x.universe === 5).inSubnet, false);
+  const u200 = scan.find((x) => x.protocol === 'sacn' && x.universe === 200);
+  assert.equal(u200.announcedOnly, true);
+  assert.equal(u200.name, 'Backup');
+  assert.equal(scan.find((x) => x.protocol === 'sacn' && x.universe === 1).announcedOnly, false);
+
+  // Art-Net-data komt niet in een sACN-snapshot
+  const snap = r.capture({ project, name: 'x' });
+  assert.equal(snap.universes.length, 50);
+  assertValid(snap);
+
+  t += 16000;
+  assert.equal(r.getNetworkScan().length, 0);
+});
+
+test('sACN discovery-pakket: maken en lezen', () => {
+  const d = sacn.parseDiscovery(sacn.buildDiscovery({ cid: CID_A, sourceName: 'FOH', universes: [1, 2, 300] }));
+  assert.deepEqual(d.universes, [1, 2, 300]);
+  assert.equal(d.sourceName, 'FOH');
+  assert.equal(sacn.parse(sacn.buildDiscovery({ cid: CID_A, universes: [1] })), null);
+});

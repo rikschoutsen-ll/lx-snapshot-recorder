@@ -65,6 +65,16 @@
         <h3>Live <small id="liveSummary"></small></h3>
         <div id="grid" class="grid"></div>
         <p class="legend"><i class="on"></i> data <i class="multi"></i> meerdere zenders <i class="off"></i> geen data</p>
+        <div id="liveWarning" class="warnbox" hidden></div>
+      </div>
+
+      <div class="card" id="scanCard">
+        <h3>Gezien op het netwerk <small id="scanSummary"></small></h3>
+        <p class="hint">Alle sACN- en Art-Net-universes die op deze netwerkkaart binnenkomen, ook als ze niet in je selectie staan.</p>
+        <table id="scan">
+          <thead><tr><th>Protocol</th><th>Universes</th><th>Zender</th><th>Status</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
       </div>
 
       <div class="card capture">

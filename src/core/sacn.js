@@ -5,6 +5,10 @@ const PORT = 5568;
 const ACN_ID = Buffer.from('ASC-E1.17\0\0\0', 'latin1');
 const VECTOR_ROOT_DATA = 0x00000004;
 const VECTOR_FRAMING_DATA = 0x00000002;
+const VECTOR_ROOT_EXTENDED = 0x00000008;
+const VECTOR_EXTENDED_DISCOVERY = 0x00000002;
+const VECTOR_UNIVERSE_DISCOVERY_LIST = 0x00000001;
+const DISCOVERY_GROUP = '239.255.250.214'; // universe 64214
 const OPT_PREVIEW = 0x80;
 const OPT_TERMINATED = 0x40;
 
@@ -56,6 +60,45 @@ function parse(buf) {
   };
 }
 
+/**
+ * Leest een E1.31 Universe Discovery-pakket: de lijst universes die een zender
+ * zegt te versturen (elke 10 s, naar 239.255.250.214). Anders null.
+ */
+function parseDiscovery(buf) {
+  if (buf.length < 120) return null;
+  if (buf.readUInt16BE(0) !== 0x0010 || !buf.subarray(4, 16).equals(ACN_ID)) return null;
+  if (buf.readUInt32BE(18) !== VECTOR_ROOT_EXTENDED) return null;
+  if (buf.readUInt32BE(40) !== VECTOR_EXTENDED_DISCOVERY) return null;
+  if (buf.readUInt32BE(114) !== VECTOR_UNIVERSE_DISCOVERY_LIST) return null;
+  const nameEnd = buf.indexOf(0, 44);
+  const universes = [];
+  for (let o = 120; o + 1 < buf.length; o += 2) universes.push(buf.readUInt16BE(o));
+  return {
+    cid: cidToString(buf.subarray(22, 38)),
+    sourceName: buf.toString('utf8', 44, nameEnd >= 44 && nameEnd < 108 ? nameEnd : 108),
+    page: buf[118],
+    lastPage: buf[119],
+    universes,
+  };
+}
+
+/** Maakt een Universe Discovery-pakket (voor tests). */
+function buildDiscovery({ cid, sourceName = 'Test', universes }) {
+  const buf = Buffer.alloc(120 + universes.length * 2);
+  buf.writeUInt16BE(0x0010, 0);
+  ACN_ID.copy(buf, 4);
+  buf.writeUInt16BE(0x7000 | (buf.length - 16), 16);
+  buf.writeUInt32BE(VECTOR_ROOT_EXTENDED, 18);
+  (Buffer.isBuffer(cid) ? cid : cidFromString(cid)).copy(buf, 22);
+  buf.writeUInt16BE(0x7000 | (buf.length - 38), 38);
+  buf.writeUInt32BE(VECTOR_EXTENDED_DISCOVERY, 40);
+  buf.write(sourceName.slice(0, 63), 44, 'utf8');
+  buf.writeUInt16BE(0x7000 | (buf.length - 112), 112);
+  buf.writeUInt32BE(VECTOR_UNIVERSE_DISCOVERY_LIST, 114);
+  universes.forEach((u, i) => buf.writeUInt16BE(u, 120 + i * 2));
+  return buf;
+}
+
 /** Maakt een E1.31-datapakket (voor de testzender en tests). */
 function build({ universe, data, cid, sourceName = 'LX Snapshot Test', priority = 100, sequence = 0, terminated = false }) {
   const slots = Math.min(512, data.length);
@@ -85,4 +128,4 @@ function build({ universe, data, cid, sourceName = 'LX Snapshot Test', priority 
   return buf;
 }
 
-module.exports = { PORT, parse, build, multicastGroup, cidToString, cidFromString };
+module.exports = { PORT, DISCOVERY_GROUP, parse, build, parseDiscovery, buildDiscovery, multicastGroup, cidToString, cidFromString };

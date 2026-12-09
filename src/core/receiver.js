@@ -10,6 +10,8 @@ const MAX_UNIVERSES = 128;
 const SACN_SOURCE_TIMEOUT_MS = 2500; // E1.31: network data loss
 const ARTNET_SOURCE_TIMEOUT_MS = 10000; // Art-Net 4: merge timeout
 const SACN_GROUPS_PER_SOCKET = 16; // blijft onder OS-limieten voor multicast-lidmaatschappen
+const SCAN_SACN_UNIVERSES = 256; // netwerkscan: sACN 1-256 altijd meeluisteren
+const SEEN_TIMEOUT_MS = 15000; // discovery komt elke 10 s
 
 const FORMAT_VERSION = '1.0';
 
@@ -47,30 +49,51 @@ class Receiver extends EventEmitter {
     /** @type {Map<number, Map<string, object>>} universe -> (bron-sleutel -> bron) */
     this.state = new Map(list.map((u) => [u, new Map()]));
     this.packetCount = new Map(list.map((u) => [u, 0]));
+    /** Netwerkscan: alles wat er binnenkomt, ook buiten de selectie. key `${protocol}:${universe}` */
+    this.seen = new Map();
+    this.warnings = [];
   }
 
   get timeoutMs() {
     return this.protocol === 'sacn' ? SACN_SOURCE_TIMEOUT_MS : ARTNET_SOURCE_TIMEOUT_MS;
   }
 
+  /**
+   * Luistert op beide poorten: het gekozen protocol voor de snapshot, en daarnaast
+   * het andere protocol (en sACN 1-256 + discovery) voor de netwerkscan.
+   */
   async start() {
-    if (this.protocol === 'sacn') {
-      for (let i = 0; i < this.universes.length; i += SACN_GROUPS_PER_SOCKET) {
-        const chunk = this.universes.slice(i, i + SACN_GROUPS_PER_SOCKET);
+    const scanGroups = Array.from({ length: SCAN_SACN_UNIVERSES }, (_, i) => i + 1);
+    const wanted = this.protocol === 'sacn' ? this.universes : [];
+    const groups = [...new Set([...wanted, ...scanGroups])].sort((a, b) => a - b);
+    const required = new Set(wanted);
+    try {
+      for (let i = 0; i < groups.length; i += SACN_GROUPS_PER_SOCKET) {
+        const chunk = groups.slice(i, i + SACN_GROUPS_PER_SOCKET);
         const sock = await this._bind(sacn.PORT);
-        for (const u of chunk) {
-          try {
-            sock.addMembership(sacn.multicastGroup(u), this.iface.address);
-          } catch (err) {
-            this.emit('error', new Error(`Kan multicast ${sacn.multicastGroup(u)} niet openen op ${this.iface.name}: ${err.message}`));
-          }
-        }
+        if (i === 0) this._join(sock, sacn.DISCOVERY_GROUP, false);
+        for (const u of chunk) this._join(sock, sacn.multicastGroup(u), required.has(u));
       }
-    } else {
+    } catch (err) {
+      if (this.protocol === 'sacn') throw err;
+      this.warnings.push(`Netwerkscan: sACN-poort 5568 is bezet (${err.message}). sACN-universes worden niet getoond.`);
+    }
+    try {
       const sock = await this._bind(artnet.PORT);
       sock.setBroadcast(true);
+    } catch (err) {
+      if (this.protocol === 'artnet') throw err;
+      this.warnings.push(`Netwerkscan: Art-Net-poort 6454 is bezet (${err.message}). Art-Net-universes worden niet getoond.`);
     }
     this.emit('listening');
+  }
+
+  _join(sock, group, required) {
+    try {
+      sock.addMembership(group, this.iface.address);
+    } catch (err) {
+      if (required) this.emit('error', new Error(`Kan multicast ${group} niet openen op ${this.iface.name}: ${err.message}`));
+    }
   }
 
   async stop() {
@@ -93,38 +116,96 @@ class Receiver extends EventEmitter {
     });
   }
 
+  _see(protocol, universe, info, now) {
+    const key = `${protocol}:${universe}`;
+    const prev = this.seen.get(key) || { protocol, universe, packets: 0, announced: false };
+    this.seen.set(key, { ...prev, ...info, lastSeen: now });
+  }
+
   /** Verwerkt één binnengekomen UDP-pakket. Publiek zodat tests het direct kunnen voeden. */
   handlePacket(msg, fromAddress) {
     const now = this.clock();
-    if (this.protocol === 'sacn') {
-      const p = sacn.parse(msg);
-      if (!p || !this.state.has(p.universe)) return;
-      const sources = this.state.get(p.universe);
-      if (p.terminated) { sources.delete(p.cid); return; }
-      if (p.startCode !== 0x00) return; // alleen gewone DMX-data
-      const prev = sources.get(p.cid);
-      if (prev) {
-        // E1.31 §6.7.2: pakketten die tot 20 stappen "terug" zijn negeren
-        const diff = ((p.sequence - prev.sequence + 256) % 256);
-        if (diff !== 0 && diff > 236) return;
+    if (msg.length >= 8 && msg.toString('latin1', 0, 8) === 'Art-Net\0') return this._handleArtnet(msg, fromAddress, now);
+    const d = sacn.parseDiscovery(msg);
+    if (d) {
+      for (const u of d.universes) {
+        const prev = this.seen.get(`sacn:${u}`);
+        // Alleen aangekondigd: telt als "gezien", maar overschrijft geen echte data-info.
+        if (prev && prev.packets > 0) this.seen.set(`sacn:${u}`, { ...prev, announced: true });
+        else this._see('sacn', u, { announced: true, address: fromAddress, name: d.sourceName, inSubnet: true }, now);
       }
-      sources.set(p.cid, {
-        address: fromAddress, name: p.sourceName, cid: p.cid, priority: p.priority,
-        sequence: p.sequence, slotCount: p.slotCount, data: Buffer.from(p.data), lastSeen: now,
-      });
-      this.packetCount.set(p.universe, this.packetCount.get(p.universe) + 1);
-    } else {
-      if (!inSubnet(fromAddress, this.iface) && fromAddress !== this.iface.address) return;
-      const p = artnet.parse(msg);
-      if (!p) return;
-      if (p.kind === 'pollReply') { this.artnetNames.set(p.ip, p.shortName); return; }
-      if (!this.state.has(p.universe)) return;
-      this.state.get(p.universe).set(fromAddress, {
-        address: fromAddress, sequence: p.sequence, slotCount: p.slotCount,
-        data: Buffer.from(p.data), lastSeen: now,
-      });
-      this.packetCount.set(p.universe, this.packetCount.get(p.universe) + 1);
+      return;
     }
+    const p = sacn.parse(msg);
+    if (!p) return;
+    if (p.terminated) {
+      if (this.protocol === 'sacn' && this.state.has(p.universe)) this.state.get(p.universe).delete(p.cid);
+      return;
+    }
+    if (p.startCode !== 0x00) return;
+    const prevSeen = this.seen.get(`sacn:${p.universe}`);
+    this._see('sacn', p.universe, {
+      address: fromAddress, name: p.sourceName, inSubnet: true, packets: (prevSeen ? prevSeen.packets : 0) + 1,
+    }, now);
+    if (this.protocol !== 'sacn') return;
+    this._handleSacnData(p, fromAddress, now);
+  }
+
+  _handleSacnData(p, fromAddress, now) {
+    if (!this.state.has(p.universe)) return;
+    const sources = this.state.get(p.universe);
+    const prev = sources.get(p.cid);
+    if (prev) {
+      // E1.31 §6.7.2: pakketten die tot 20 stappen "terug" zijn negeren
+      const diff = ((p.sequence - prev.sequence + 256) % 256);
+      if (diff !== 0 && diff > 236) return;
+    }
+    sources.set(p.cid, {
+      address: fromAddress, name: p.sourceName, cid: p.cid, priority: p.priority,
+      sequence: p.sequence, slotCount: p.slotCount, data: Buffer.from(p.data), lastSeen: now,
+    });
+    this.packetCount.set(p.universe, this.packetCount.get(p.universe) + 1);
+  }
+
+  _handleArtnet(msg, fromAddress, now) {
+    const p = artnet.parse(msg);
+    if (!p) return;
+    if (p.kind === 'pollReply') { this.artnetNames.set(p.ip, p.shortName); return; }
+    const sameNet = inSubnet(fromAddress, this.iface) || fromAddress === this.iface.address;
+    const prevSeen = this.seen.get(`artnet:${p.universe}`);
+    this._see('artnet', p.universe, {
+      address: fromAddress, inSubnet: sameNet, packets: (prevSeen ? prevSeen.packets : 0) + 1,
+    }, now);
+    if (this.protocol !== 'artnet' || !sameNet) return;
+    if (!this.state.has(p.universe)) return;
+    this.state.get(p.universe).set(fromAddress, {
+      address: fromAddress, sequence: p.sequence, slotCount: p.slotCount,
+      data: Buffer.from(p.data), lastSeen: now,
+    });
+    this.packetCount.set(p.universe, this.packetCount.get(p.universe) + 1);
+  }
+
+  /**
+   * Netwerkscan: alle universes die de laatste 15 s langskwamen, per protocol,
+   * met of ze in de selectie zitten.
+   */
+  getNetworkScan(now = this.clock()) {
+    const selected = new Set(this.universes);
+    const out = [];
+    for (const [k, s] of this.seen) {
+      if (now - s.lastSeen > SEEN_TIMEOUT_MS) { this.seen.delete(k); continue; }
+      out.push({
+        protocol: s.protocol,
+        universe: s.universe,
+        address: s.address,
+        name: s.name || (s.protocol === 'artnet' ? this.artnetNames.get(s.address) : undefined) || null,
+        hasData: s.packets > 0,
+        announcedOnly: s.packets === 0,
+        inSubnet: s.inSubnet !== false,
+        selected: s.protocol === this.protocol && selected.has(s.universe),
+      });
+    }
+    return out.sort((a, b) => a.protocol.localeCompare(b.protocol) || a.universe - b.universe);
   }
 
   /** Actieve zenders per universe, na het weggooien van verlopen zenders. */

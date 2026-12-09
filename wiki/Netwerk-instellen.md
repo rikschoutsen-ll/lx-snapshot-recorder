@@ -30,6 +30,32 @@ Kies de kaart die **op hetzelfde netwerk zit als je lichttafel of nodes**. De ke
 - De naam van een node wordt uit een **ArtPollReply** gehaald als die langskomt.
 - Een zender die **10 seconden** niets stuurt, valt weg.
 
+## Gezien op het netwerk (netwerkscan)
+
+Zodra je luistert, kijkt de app op de gekozen netwerkkaart naar **beide** protocollen tegelijk, ook naar universes die niet in je selectie staan. Het blok **Gezien op het netwerk** laat per groep universes zien:
+
+- **protocol** en **universes** (bij Art-Net ook hoe veel tafels het nummeren, +1);
+- de **zender** (naam en IP-adres);
+- de **status**: *✓ in je selectie*, *niet in je selectie*, *alleen aangekondigd, geen data* (sACN discovery) of *ander subnet, wordt genegeerd*.
+
+Met **Toevoegen** zet je universes van hetzelfde protocol bij je selectie. **Overschakelen naar …** zet het project op het andere protocol met precies die universes.
+
+Wat de scan ziet:
+
+| | |
+|---|---|
+| Art-Net | alle universes (broadcast en unicast op poort 6454) |
+| sACN | unicast naar je IP, multicast-universes **1-256** plus alles in je selectie, en alle universes die zenders via **sACN Universe Discovery** aankondigen |
+
+![Netwerkscan](https://raw.githubusercontent.com/rikschoutsen-ll/lx-snapshot-recorder/main/screenshots/netwerkscan.png)
+
+## Waarschuwingen
+
+- **Live:** krijgen gekozen universes geen data, dan verschijnt er een oranje melding met welke het zijn, en of er wél data binnenkomt buiten je selectie.
+- **Bij een snapshot:** ontbreken er gekozen universes, dan zegt de app na het opslaan welke universes **niet** in de snapshot staan.
+
+Voorbeeld uit de praktijk: de selectie was sACN 1-100, maar de tafel stuurde sACN alleen 1-50 (pixels) en de moving lights via **Art-Net** op 100-122. De app meldt dan *"50 van de 100 gekozen universes ontvangen geen data (51-100)"* en *"Er komt wél data binnen buiten je selectie: Art-Net 100-122"*.
+
 ## Meerdere zenders
 
 Sturen meerdere apparaten dezelfde universe (bijvoorbeeld een hoofd- en een backuptafel), dan wordt de tegel **oranje** en geldt:

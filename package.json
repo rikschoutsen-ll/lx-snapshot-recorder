@@ -1,7 +1,7 @@
 {
   "name": "lx-snapshot-recorder",
   "productName": "LX Snapshot Recorder",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Maak snapshots van sACN- en Art-Net-streams (tot 128 universes) en bewaar ze als JSON.",
   "main": "src/main/main.js",
   "license": "UNLICENSED",
