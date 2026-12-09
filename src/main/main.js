@@ -123,7 +123,9 @@ const handlers = {
     return { listening: true, iface };
   },
   'rx:stop': async () => { await stopReceiver(); return { listening: false }; },
-  'rx:status': () => (receiver ? { listening: true, projectId: receiverProjectId, universes: receiver.getStatus() } : { listening: false }),
+  'rx:status': () => (receiver
+    ? { listening: true, projectId: receiverProjectId, protocol: receiver.protocol, universes: receiver.getStatus(), scan: receiver.getNetworkScan(), warnings: receiver.warnings }
+    : { listening: false }),
 
   'snap:capture': (_e, id, { name, note }) => {
     if (!receiver || receiverProjectId !== id) throw new Error('Start eerst het luisteren voor dit project.');
@@ -131,7 +133,9 @@ const handlers = {
     const snap = receiver.capture({ project: p, name: name || 'Snapshot', note, appVersion: app.getVersion() });
     if (snap.universes.length === 0) throw new Error('Er komt op dit moment geen data binnen op de gekozen universes. Er is niets opgeslagen.');
     const file = store.saveSnapshot(id, snap);
-    return { file, universeCount: snap.universes.length, missing: snap.capture.requestedUniverses.length - snap.universes.length };
+    const got = new Set(snap.universes.map((u) => u.universe));
+    const missingList = snap.capture.requestedUniverses.filter((u) => !got.has(u));
+    return { file, universeCount: snap.universes.length, missing: missingList.length, missingText: formatUniverseList(missingList) };
   },
   'snap:export': async (_e, file) => {
     const { canceled, filePath } = await dialog.showSaveDialog(win, {

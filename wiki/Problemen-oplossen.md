@@ -1,5 +1,11 @@
 # Problemen oplossen
 
+### Mijn lampen staan niet in de snapshot
+
+Kijk naar het blok **Gezien op het netwerk**. Daar zie je op welk protocol en welke universes de tafel echt uitstuurt. Komen je lampen binnen op een ander protocol (bijv. Art-Net in plaats van sACN) of op andere nummers, klik dan op **Overschakelen naar …** of **Toevoegen** en maak de snapshot opnieuw. Let na het opslaan op de oranje melding: die noemt de universes die **niet** in de snapshot staan.
+
+Ziet de scan je lampen helemaal niet, dan komen ze niet aan op deze netwerkkaart: ander netwerk, andere node, of (bij sACN boven universe 256) zet ze eerst in je selectie.
+
 ### Alle tegels blijven grijs
 
 1. Staat het goede **protocol** ingesteld (sACN of Art-Net)?

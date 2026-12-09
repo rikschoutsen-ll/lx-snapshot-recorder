@@ -11,6 +11,7 @@ Een desktop-app voor **macOS en Windows** die een **snapshot** maakt van een sAC
 - Kies de **netwerkkaart** waarop geluisterd wordt.
 - Tot 128 universes, in te vullen als bereik: `1-64, 101-164`.
 - Live overzicht van welke universes data ontvangen en of er meerdere zenders zijn.
+- **Netwerkscan:** ziet alle sACN- en Art-Net-universes op de netwerkkaart, ook buiten je selectie, en waarschuwt als gekozen universes leeg zijn.
 - Eén klik (of Enter) legt het huidige frame vast als `.lxsnap.json`.
 - **Bestand-menu**: project openen/opslaan als **`.lxr`**-bestand (bijv. op Google Drive of Dropbox), snapshot exporteren als JSON (Ctrl/Cmd+E) of alle snapshots in één keer (Ctrl/Cmd+Shift+E).
 - Exporteren naar een plek naar keuze, of importeren vanuit een ander project.

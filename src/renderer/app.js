@@ -53,6 +53,7 @@ async function selectProject(id) {
   msg($('settingsMsg'), '');
   msg($('captureMsg'), '');
   renderGrid(p.settings.universes.map((u) => ({ universe: u, active: false })));
+  if (!(state.listening && state.listeningId === p.id)) clearScan();
   updateListenUi();
   await loadSnapshots();
 }
@@ -248,9 +249,113 @@ function startPolling() {
     renderGrid(s.universes);
     const on = s.universes.filter((u) => u.active).length;
     $('liveSummary').textContent = `${on} van ${s.universes.length} universes ontvangen data`;
+    if (++pollCount % 4 === 1) { renderScan(s); renderLiveWarning(s); }
   }, 250);
 }
-function stopPolling() { clearInterval(pollTimer); pollTimer = null; }
+function stopPolling() { clearInterval(pollTimer); pollTimer = null; clearScan(); }
+let pollCount = 0;
+
+// ---------- netwerkscan ----------
+const PROTO = { sacn: 'sACN', artnet: 'Art-Net' };
+
+/** [1,2,3,7] -> "1-3, 7" */
+function ranges(list) {
+  const parts = [];
+  for (let i = 0; i < list.length; i++) {
+    let j = i;
+    while (j + 1 < list.length && list[j + 1] === list[j] + 1) j++;
+    parts.push(i === j ? `${list[i]}` : `${list[i]}-${list[j]}`);
+    i = j;
+  }
+  return parts.join(', ');
+}
+
+/** Opeenvolgende universes met hetzelfde protocol, dezelfde zender en status samenvoegen. */
+function groupScan(scan) {
+  const groups = [];
+  for (const x of scan) {
+    const key = [x.protocol, x.address, x.name, x.hasData, x.inSubnet, x.selected].join('|');
+    const g = groups[groups.length - 1];
+    if (g && g.key === key && x.universe === g.universes[g.universes.length - 1] + 1) g.universes.push(x.universe);
+    else groups.push({ key, ...x, universes: [x.universe] });
+  }
+  return groups;
+}
+
+function clearScan() {
+  $('scan').querySelector('tbody').innerHTML = '<tr class="none"><td colspan="5">Start luisteren om te zien wat er op het netwerk binnenkomt.</td></tr>';
+  $('scanSummary').textContent = '';
+  $('liveWarning').hidden = true;
+  lastScanKey = '';
+}
+let lastScanKey = '';
+
+function renderScan(s) {
+  const groups = groupScan(s.scan);
+  const key = JSON.stringify(groups.map((g) => [g.key, g.universes]));
+  if (key === lastScanKey) return;
+  lastScanKey = key;
+  const tb = $('scan').querySelector('tbody');
+  const count = (p) => s.scan.filter((x) => x.protocol === p && x.hasData).length;
+  $('scanSummary').textContent = `sACN: ${count('sacn')} · Art-Net: ${count('artnet')} universes met data`;
+  if (!groups.length) {
+    tb.innerHTML = '<tr class="none"><td colspan="5">Nog niets gezien op deze netwerkkaart.</td></tr>';
+    return;
+  }
+  tb.innerHTML = '';
+  for (const g of groups) {
+    const tr = document.createElement('tr');
+    const label = ranges(g.universes);
+    const artnetHint = g.protocol === 'artnet' ? `<small>op veel tafels: ${esc(ranges(g.universes.map((u) => u + 1)))}</small>` : '';
+    let status;
+    if (!g.inSubnet) status = '<span class="no">ander subnet, wordt genegeerd</span>';
+    else if (!g.hasData) status = '<span class="mute">alleen aangekondigd, geen data</span>';
+    else if (g.selected) status = '<span class="ok">✓ in je selectie</span>';
+    else status = '<span class="no">niet in je selectie</span>';
+    const canAdd = g.inSubnet && g.hasData && !g.selected;
+    const btnText = g.protocol === s.protocol ? 'Toevoegen' : `Overschakelen naar ${PROTO[g.protocol]}`;
+    tr.innerHTML = `<td>${PROTO[g.protocol]}</td><td>${esc(label)}${artnetHint}</td>
+      <td>${esc(g.name || '')}${g.name ? '<br>' : ''}<span class="mute">${esc(g.address || '')}</span></td>
+      <td class="st">${status}</td>
+      <td class="btns">${canAdd ? `<button class="small">${esc(btnText)}</button>` : ''}</td>`;
+    if (canAdd) tr.querySelector('button').onclick = () => adoptUniverses(g.protocol, g.universes, s.protocol);
+    tb.appendChild(tr);
+  }
+}
+
+async function adoptUniverses(protocol, universes, currentProtocol) {
+  const cur = state.current.settings.universes;
+  const next = protocol === currentProtocol ? [...new Set([...cur, ...universes])].sort((a, b) => a - b) : universes;
+  if (next.length > state.maxUniverses) {
+    toast(`Dan zou je ${next.length} universes hebben; het maximum is ${state.maxUniverses}. Haal eerst universes weg die je niet nodig hebt.`, true);
+    return;
+  }
+  $('protocol').value = protocol;
+  $('universes').value = ranges(next);
+  await saveSettings();
+  toast(protocol === currentProtocol
+    ? `${PROTO[protocol]} ${ranges(universes)} toegevoegd aan je selectie.`
+    : `Overgeschakeld naar ${PROTO[protocol]} met universes ${ranges(next)}.`);
+}
+
+function renderLiveWarning(s) {
+  const box = $('liveWarning');
+  const empty = s.universes.filter((u) => !u.active).map((u) => u.universe);
+  const extra = groupScan(s.scan.filter((x) => x.hasData && x.inSubnet && !x.selected));
+  const lines = [];
+  if (empty.length && empty.length < s.universes.length) {
+    lines.push(`<b>${empty.length} van de ${s.universes.length} gekozen universes ontvangen geen data</b> (${esc(ranges(empty))}). Die komen niet in de snapshot.`);
+  } else if (empty.length) {
+    lines.push(`<b>Geen van de gekozen ${PROTO[s.protocol]}-universes ontvangt data.</b>`);
+  }
+  if (extra.length) {
+    const txt = extra.map((g) => `${PROTO[g.protocol]} ${ranges(g.universes)}`).join(', ');
+    lines.push(`Er komt wél data binnen buiten je selectie: <b>${esc(txt)}</b>. Zie "Gezien op het netwerk" hieronder.`);
+  }
+  for (const w of s.warnings || []) lines.push(esc(w));
+  box.innerHTML = lines.join('<br>');
+  box.hidden = lines.length === 0;
+}
 
 function renderGrid(list) {
   const g = $('grid');
@@ -288,7 +393,12 @@ async function capture() {
   const name = $('snapName').value.trim() || `Snapshot ${new Date().toLocaleTimeString('nl-NL')}`;
   const r = await guard(() => lx.capture(state.current.id, { name, note: $('snapNote').value.trim() }), $('captureMsg'));
   if (!r) return;
-  msg($('captureMsg'), `Opgeslagen: ${r.universeCount} universes${r.missing ? `, ${r.missing} zonder data` : ''}.`, 'ok');
+  if (r.missing) {
+    msg($('captureMsg'), `Opgeslagen met ${r.universeCount} universes. Let op: ${r.missing} gekozen universes hadden geen data en staan NIET in de snapshot (${r.missingText}).`, 'warn');
+    toast(`Snapshot mist ${r.missing} universes: ${r.missingText}`, true);
+  } else {
+    msg($('captureMsg'), `Opgeslagen: alle ${r.universeCount} universes.`, 'ok');
+  }
   $('snapName').value = '';
   $('snapNote').value = '';
   await refreshCurrent();
